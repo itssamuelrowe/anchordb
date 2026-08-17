@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Pre-commit hook: runs clang-format on every staged C++ file and re-stages
+# the result so the committed code is always formatted.
+
+set -euo pipefail
+
+if ! command -v clang-format &>/dev/null; then
+    echo "pre-commit: clang-format not found, skipping format step"
+    exit 0
+fi
+
+staged_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(cpp|cc|h)$' || true)
+
+if [ -z "$staged_files" ]; then
+    exit 0
+fi
+
+for file in $staged_files; do
+    clang-format -i "$file"
+    git add "$file"
+done
+
+echo "pre-commit: clang-format applied to $(echo "$staged_files" | wc -l | tr -d ' ') file(s)"
