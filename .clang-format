@@ -1,0 +1,70 @@
+Language: Cpp
+Standard: c++17
+BasedOnStyle: Google
+
+# Braces on the same line (Attach), always present (Custom)
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel:        false
+  AfterClass:            false
+  AfterControlStatement: Never
+  AfterEnum:             false
+  AfterFunction:         false
+  AfterNamespace:        false
+  AfterStruct:           false
+  AfterUnion:            false
+  AfterExternBlock:      false
+  BeforeCatch:           false
+  BeforeElse:            false
+  BeforeLambdaBody:      false
+  BeforeWhile:           false
+  IndentBraces:          false
+  SplitEmptyFunction:    false
+  SplitEmptyRecord:      false
+  SplitEmptyNamespace:   false
+
+# Always emit braces for compound statements
+InsertBraces: true
+
+# Indentation
+IndentWidth:            4
+ContinuationIndentWidth: 4
+AccessModifierOffset:   -4
+TabWidth:               4
+UseTab:                 Never
+
+# Column limit
+ColumnLimit: 100
+
+# Alignment
+AlignConsecutiveAssignments:
+  Enabled:         true
+  AcrossEmptyLines: false
+  AcrossComments:  false
+AlignConsecutiveDeclarations:
+  Enabled:         false
+AlignTrailingComments:
+  Kind: Always
+
+# Includes
+SortIncludes:        CaseSensitive
+IncludeBlocks:       Regroup
+IncludeCategories:
+  - Regex:    '^"'
+    Priority: 1
+  - Regex:    '^<'
+    Priority: 2
+
+# Spacing
+SpaceBeforeParens:          ControlStatements
+SpaceInEmptyParentheses:    false
+SpacesInAngles:             Never
+SpaceAfterTemplateKeyword:  true
+
+# Misc
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortLambdasOnASingleLine: All
+PointerAlignment: Left
+ReferenceAlignment: Left
