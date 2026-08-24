@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bloom_filter/bloom_filter.strategy.h"
+#include "bytes.h"
 #include "engine/storage_engine.strategy.h"
 #include "memtable/memtable.h"
 #include "sst/segment_navigator.h"
@@ -63,13 +64,12 @@ public:
      */
     LSMTreeStorageEngine(LsmEngineConfig config, std::shared_ptr<WalStrategy> wal);
 
-    bool write(const std::string& id, const std::string& value) override;
-    std::optional<std::string> read(const std::string& id) const override;
-    bool update(const std::string& id, const std::string& value) override;
-    bool remove(const std::string& id) override;
-    void range(
-        const std::string& startId, const std::string& endId,
-        const std::function<void(const std::string&, const std::string&)>& visitor) const override;
+    bool write(Bytes id, Bytes value) override;
+    std::optional<ByteVector> read(Bytes id) const override;
+    bool update(Bytes id, Bytes value) override;
+    bool remove(Bytes id) override;
+    void range(Bytes startId, Bytes endId,
+               const std::function<void(Bytes, Bytes)>& visitor) const override;
 
     /**
      * Merges all existing SST segments into a single compacted segment.

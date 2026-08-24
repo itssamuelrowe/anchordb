@@ -7,7 +7,6 @@
 #include <memory>
 #include <optional>
 #include <random>
-#include <string>
 
 /**
  * Implements `MemtableStrategy` using a probabilistic skip list.
@@ -34,30 +33,29 @@ public:
 
     SkipListMemtableStrategy();
 
-    void put(std::string_view key, std::string_view value) override;
-    std::optional<std::string> get(std::string_view key) const override;
-    void remove(std::string_view key) override;
+    void put(Bytes key, Bytes value) override;
+    std::optional<ByteVector> get(Bytes key) const override;
+    void remove(Bytes key) override;
     std::size_t sizeBytes() const override;
     std::unique_ptr<Iterator> makeIterator() const override;
 
 private:
     struct Node {
-        std::string key;
-        std::string value;
+        ByteVector key;
+        ByteVector value;
         bool deleted{false};
         std::array<Node*, kMaxLevel> forward{};
 
-        Node(std::string k, std::string v) : key(std::move(k)), value(std::move(v)) {
+        Node(ByteVector k, ByteVector v) : key(std::move(k)), value(std::move(v)) {
             forward.fill(nullptr);
         }
     };
 
-    /** Returns a random level in [1, kMaxLevel] drawn from a geometric distribution. */
     int randomLevel();
 
-    std::unique_ptr<Node> head;  ///< Sentinel head node with an empty key.
-    int level;                   ///< Current highest active level.
-    std::size_t bytes;           ///< Approximate heap usage.
+    std::unique_ptr<Node> head;
+    int level;
+    std::size_t bytes;
     mutable std::mt19937 randomEngine;
 };
 

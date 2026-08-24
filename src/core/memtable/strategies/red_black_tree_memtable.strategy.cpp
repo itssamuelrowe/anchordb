@@ -2,31 +2,32 @@
 
 namespace anchordb {
 
-void RedBlackTreeMemtableStrategy::put(std::string_view key, std::string_view value) {
-    auto iterator = tree.find(std::string(key));
+void RedBlackTreeMemtableStrategy::put(Bytes key, Bytes value) {
+    ByteVector keyVec(key.begin(), key.end());
+    ByteVector valueVec(value.begin(), value.end());
+
+    auto iterator = tree.find(keyVec);
     if (iterator != tree.end()) {
         bytes -= iterator->second.size();
-        iterator->second = std::string(value);
+        bytes += valueVec.size();
+        iterator->second = std::move(valueVec);
     } else {
-        tree.emplace(std::string(key), std::string(value));
-        bytes += key.size();
+        bytes += keyVec.size() + valueVec.size();
+        tree.emplace(std::move(keyVec), std::move(valueVec));
     }
-    bytes += value.size();
 }
 
-std::optional<std::string> RedBlackTreeMemtableStrategy::get(std::string_view key) const {
-    auto iterator = tree.find(std::string(key));
-    if (iterator == tree.end()) {
-        return std::nullopt;
-    }
+std::optional<ByteVector> RedBlackTreeMemtableStrategy::get(Bytes key) const {
+    const ByteVector keyVec(key.begin(), key.end());
+    auto iterator = tree.find(keyVec);
+    if (iterator == tree.end()) return std::nullopt;
     return iterator->second;
 }
 
-void RedBlackTreeMemtableStrategy::remove(std::string_view key) {
-    auto iterator = tree.find(std::string(key));
-    if (iterator == tree.end()) {
-        return;
-    }
+void RedBlackTreeMemtableStrategy::remove(Bytes key) {
+    const ByteVector keyVec(key.begin(), key.end());
+    auto iterator = tree.find(keyVec);
+    if (iterator == tree.end()) return;
     bytes -= iterator->first.size() + iterator->second.size();
     tree.erase(iterator);
 }
@@ -37,12 +38,13 @@ std::size_t RedBlackTreeMemtableStrategy::sizeBytes() const {
 
 std::unique_ptr<MemtableStrategy::Iterator> RedBlackTreeMemtableStrategy::makeIterator() const {
     struct RedBlackTreeIterator : Iterator {
-        using MapIterator = std::map<std::string, std::string>::const_iterator;
-        RedBlackTreeIterator(MapIterator current, MapIterator end) : current(current), end(end) {}
+        using MapIterator = std::map<ByteVector, ByteVector>::const_iterator;
+        RedBlackTreeIterator(MapIterator current, MapIterator end)
+            : current(current), end(end) {}
         bool valid() const override { return current != end; }
         void next() override { ++current; }
-        std::string_view key() const override { return current->first; }
-        std::string_view value() const override { return current->second; }
+        Bytes key() const override { return Bytes(current->first); }
+        Bytes value() const override { return Bytes(current->second); }
         MapIterator current;
         MapIterator end;
     };

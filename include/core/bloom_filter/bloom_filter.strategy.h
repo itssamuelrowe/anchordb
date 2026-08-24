@@ -1,6 +1,6 @@
 #pragma once
 
-#include <string_view>
+#include "bytes.h"
 
 /**
  * Interface for bloom filter implementations.  The LSM engine uses this to
@@ -19,13 +19,13 @@ struct BloomFilterStrategy {
     virtual ~BloomFilterStrategy() = default;
 
     /** Records `key` in the filter. */
-    virtual void add(std::string_view key) = 0;
+    virtual void add(Bytes key) = 0;
 
     /**
      * Returns `false` if `key` is definitely absent.
      * Returns `true` if `key` is probably present (false positives possible).
      */
-    virtual bool mightContain(std::string_view key) const = 0;
+    virtual bool mightContain(Bytes key) const = 0;
 
     /** Resets the filter to an empty state. */
     virtual void clear() = 0;

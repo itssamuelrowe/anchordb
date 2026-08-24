@@ -1,20 +1,17 @@
-#include "bloom_filter/bloom_filter.h"
+#include "bloom_filter/standard_bloom_filter.h"
 
 #include <cmath>
 #include <cstdint>
-#include <functional>
 #include <string>
 
 namespace anchordb {
 
-BloomFilter::BloomFilter(std::size_t expectedElements, double falsePositiveRate) {
-    // Optimal bit-array size: bitCount = -n * ln(p) / (ln 2)^2
+StandardBloomFilter::StandardBloomFilter(std::size_t expectedElements, double falsePositiveRate) {
     const double naturalLog2 = std::log(2.0);
     const std::size_t bitCount =
         static_cast<std::size_t>(-static_cast<double>(expectedElements) *
                                  std::log(falsePositiveRate) / (naturalLog2 * naturalLog2));
 
-    // Optimal hash function count: k = bitCount / n * ln 2
     numberOfHashFunctions = static_cast<std::size_t>(
         static_cast<double>(bitCount) / static_cast<double>(expectedElements) * naturalLog2);
     numberOfHashFunctions = std::max(numberOfHashFunctions, std::size_t{1});
@@ -22,40 +19,38 @@ BloomFilter::BloomFilter(std::size_t expectedElements, double falsePositiveRate)
     bits.assign(bitCount, false);
 }
 
-BloomFilter::BloomFilter(std::size_t numberOfBits, std::size_t numberOfHashFunctionsParam)
+StandardBloomFilter::StandardBloomFilter(std::size_t numberOfBits,
+                                         std::size_t numberOfHashFunctionsParam)
     : bits(numberOfBits, false), numberOfHashFunctions(numberOfHashFunctionsParam) {}
 
-void BloomFilter::add(std::string_view key) {
-    for (std::size_t index = 0; index < numberOfHashFunctions; ++index) {
+void StandardBloomFilter::add(Bytes key) {
+    for (std::size_t index = 0; index < numberOfHashFunctions; ++index)
         bits[hash(key, index) % bits.size()] = true;
-    }
 }
 
-bool BloomFilter::mightContain(std::string_view key) const {
-    for (std::size_t index = 0; index < numberOfHashFunctions; ++index) {
-        if (!bits[this->hash(key, index) % bits.size()]) {
-            return false;
-        }
-    }
+bool StandardBloomFilter::mightContain(Bytes key) const {
+    for (std::size_t index = 0; index < numberOfHashFunctions; ++index)
+        if (!bits[hash(key, index) % bits.size()]) return false;
     return true;
 }
 
-void BloomFilter::clear() {
+void StandardBloomFilter::clear() {
     std::fill(bits.begin(), bits.end(), false);
 }
 
-std::size_t BloomFilter::hash(std::string_view key, std::size_t index) const {
-    // Double-hashing: h(index, key) = primaryHash(key) + index * secondaryHash(key).
-    // Two seeds derived from std::hash approximate independent hash functions
-    // without the cost of computing k separate hashes.
-    const std::size_t primaryHash = std::hash<std::string_view>{}(key);
-    // Mix primaryHash with a Fibonacci hashing constant to decorrelate secondaryHash.
+std::size_t StandardBloomFilter::hash(Bytes key, std::size_t index) const {
+    // FNV-1a over the raw bytes, then double-hash to simulate k hash functions.
+    std::size_t primaryHash = std::size_t{14695981039346656037ULL};
+    for (std::byte b : key) {
+        primaryHash ^= static_cast<std::size_t>(b);
+        primaryHash *= std::size_t{1099511628211ULL};
+    }
     const std::size_t secondaryHash =
         primaryHash ^ (primaryHash >> 17) * std::size_t{0x9e3779b97f4a7c15ULL};
     return primaryHash + index * secondaryHash;
 }
 
-std::string BloomFilter::hexDump() const {
+std::string StandardBloomFilter::hexDump() const {
     const std::size_t byteCount = (bits.size() + 7) / 8;
     std::string result;
     result.reserve(byteCount * 2);
@@ -65,9 +60,8 @@ std::string BloomFilter::hexDump() const {
         std::uint8_t byte = 0;
         for (std::size_t bitIndex = 0; bitIndex < 8; ++bitIndex) {
             const std::size_t globalBitIndex = byteIndex * 8 + bitIndex;
-            if (globalBitIndex < bits.size() && bits[globalBitIndex]) {
+            if (globalBitIndex < bits.size() && bits[globalBitIndex])
                 byte |= static_cast<std::uint8_t>(1u << bitIndex);
-            }
         }
         result += hexDigits[byte >> 4];
         result += hexDigits[byte & 0x0F];

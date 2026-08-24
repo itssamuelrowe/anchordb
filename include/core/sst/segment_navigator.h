@@ -1,11 +1,11 @@
 #pragma once
 
+#include "bytes.h"
 #include "sst/sst_segment.h"
 
 #include <functional>
 #include <memory>
 #include <optional>
-#include <string>
 #include <vector>
 
 /**
@@ -34,7 +34,7 @@ public:
      * Searches all segments for `key` and returns the most recent value, or
      * `std::nullopt` if the key is absent or was deleted.
      */
-    std::optional<std::string> lookup(const std::string& key) const;
+    std::optional<ByteVector> lookup(Bytes key) const;
 
     /**
      * Calls `visitor` for every live key whose value falls in [`startKey`,
@@ -45,8 +45,8 @@ public:
      * exactly once with its most recent value.
      */
     void range(
-        const std::string& startKey, const std::string& endKey,
-        const std::function<void(const std::string& key, const std::string& value)>& visitor) const;
+        Bytes startKey, Bytes endKey,
+        const std::function<void(Bytes key, Bytes value)>& visitor) const;
 
 private:
     std::vector<std::shared_ptr<SstSegment>> segments;

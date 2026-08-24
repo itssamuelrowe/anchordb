@@ -1,11 +1,11 @@
 #pragma once
 
+#include "bytes.h"
+
 #include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <string>
-#include <string_view>
 
 /**
  * An in-memory key/value store that wraps a pluggable `MemtableStrategy` and
@@ -25,19 +25,19 @@ namespace anchordb {
 
 /**
  * Interface that concrete data-structure strategies must implement.
- * All keys and values are `std::string`.
+ * Keys and values are raw byte sequences.
  */
 struct MemtableStrategy {
     virtual ~MemtableStrategy() = default;
 
     /** Inserts or updates `key` with `value`. */
-    virtual void put(std::string_view key, std::string_view value) = 0;
+    virtual void put(Bytes key, Bytes value) = 0;
 
     /** Returns the value for `key`, or `std::nullopt` if absent. */
-    virtual std::optional<std::string> get(std::string_view key) const = 0;
+    virtual std::optional<ByteVector> get(Bytes key) const = 0;
 
     /** Removes `key` from the table.  No-op if the key does not exist. */
-    virtual void remove(std::string_view key) = 0;
+    virtual void remove(Bytes key) = 0;
 
     /**
      * Returns the approximate heap memory consumed by all stored entries in
@@ -56,11 +56,11 @@ struct MemtableStrategy {
      * ```
      */
     struct Iterator {
-        virtual ~Iterator()                    = default;
-        virtual bool valid() const             = 0;
-        virtual void next()                    = 0;
-        virtual std::string_view key() const   = 0;
-        virtual std::string_view value() const = 0;
+        virtual ~Iterator()              = default;
+        virtual bool valid() const       = 0;
+        virtual void next()              = 0;
+        virtual Bytes key() const        = 0;
+        virtual Bytes value() const      = 0;
     };
 
     /** Returns a fresh iterator positioned at the first entry. */
@@ -79,13 +79,13 @@ public:
              std::function<void(const Memtable&)> onFull);
 
     /** Inserts or updates `key`, then fires `onFull` if capacity is reached. */
-    void put(std::string_view key, std::string_view value);
+    void put(Bytes key, Bytes value);
 
     /** Looks up `key`.  Returns `std::nullopt` if not found. */
-    std::optional<std::string> get(std::string_view key) const;
+    std::optional<ByteVector> get(Bytes key) const;
 
     /** Removes `key` from the table. */
-    void remove(std::string_view key);
+    void remove(Bytes key);
 
     /** Returns the current approximate memory usage in bytes. */
     std::size_t sizeBytes() const;

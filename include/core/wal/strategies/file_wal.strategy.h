@@ -37,8 +37,8 @@ public:
      */
     FileWalStrategy(std::shared_ptr<LogWriterStrategy> logStrategy, std::string walPath);
 
-    bool logPut(std::string_view key, std::string_view value) override;
-    bool logDelete(std::string_view key) override;
+    bool logPut(Bytes key, Bytes value) override;
+    bool logDelete(Bytes key) override;
     bool truncate() override;
 
     std::unique_ptr<Memtable> recover(

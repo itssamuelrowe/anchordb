@@ -5,11 +5,12 @@
 #include <cstddef>
 #include <map>
 #include <optional>
-#include <string>
+#include <vector>
 
 /**
- * Implements `MemtableStrategy` using `std::map`, which the C++ standard
- * mandates to be a red-black tree (or an equivalent balanced BST).
+ * Implements `MemtableStrategy` using `std::map` with `ByteVector` keys,
+ * which the C++ standard mandates to be a red-black tree (or an equivalent
+ * balanced BST).
  *
  * Unlike the skip list, this strategy provides guaranteed O(log n) worst-case
  * performance for all operations, making it the safest default when
@@ -23,14 +24,14 @@ namespace anchordb {
 
 class RedBlackTreeMemtableStrategy : public MemtableStrategy {
 public:
-    void put(std::string_view key, std::string_view value) override;
-    std::optional<std::string> get(std::string_view key) const override;
-    void remove(std::string_view key) override;
+    void put(Bytes key, Bytes value) override;
+    std::optional<ByteVector> get(Bytes key) const override;
+    void remove(Bytes key) override;
     std::size_t sizeBytes() const override;
     std::unique_ptr<Iterator> makeIterator() const override;
 
 private:
-    std::map<std::string, std::string> tree;
+    std::map<ByteVector, ByteVector> tree;
     std::size_t bytes{0};
 };
 

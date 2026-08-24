@@ -1,9 +1,10 @@
 #include "wal/strategies/file_wal.strategy.h"
 
+#include "bytes.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <string>
 
 namespace anchordb {
 
@@ -16,7 +17,7 @@ FileWalStrategy::FileWalStrategy(std::shared_ptr<LogWriterStrategy> logStrategy,
 
 // Serialises a WAL record as: [opcode:1][key_len:4][key][value_len:4][value].
 // Delete records omit the value length and value bytes entirely.
-bool FileWalStrategy::logPut(std::string_view key, std::string_view value) {
+bool FileWalStrategy::logPut(Bytes key, Bytes value) {
     const std::uint8_t opcode       = static_cast<std::uint8_t>(WalOpcode::PUT);
     const std::uint32_t keyLength   = static_cast<std::uint32_t>(key.size());
     const std::uint32_t valueLength = static_cast<std::uint32_t>(value.size());
@@ -25,14 +26,14 @@ bool FileWalStrategy::logPut(std::string_view key, std::string_view value) {
     record.reserve(kOpcodeBytes + kLengthBytes + key.size() + kLengthBytes + value.size());
     record.append(reinterpret_cast<const char*>(&opcode), kOpcodeBytes);
     record.append(reinterpret_cast<const char*>(&keyLength), kLengthBytes);
-    record.append(key);
+    record.append(reinterpret_cast<const char*>(key.data()), key.size());
     record.append(reinterpret_cast<const char*>(&valueLength), kLengthBytes);
-    record.append(value);
+    record.append(reinterpret_cast<const char*>(value.data()), value.size());
 
     return writer.append(record);
 }
 
-bool FileWalStrategy::logDelete(std::string_view key) {
+bool FileWalStrategy::logDelete(Bytes key) {
     const std::uint8_t opcode     = static_cast<std::uint8_t>(WalOpcode::DELETE);
     const std::uint32_t keyLength = static_cast<std::uint32_t>(key.size());
 
@@ -40,7 +41,7 @@ bool FileWalStrategy::logDelete(std::string_view key) {
     record.reserve(kOpcodeBytes + kLengthBytes + key.size());
     record.append(reinterpret_cast<const char*>(&opcode), kOpcodeBytes);
     record.append(reinterpret_cast<const char*>(&keyLength), kLengthBytes);
-    record.append(key);
+    record.append(reinterpret_cast<const char*>(key.data()), key.size());
 
     return writer.append(record);
 }
@@ -95,8 +96,9 @@ std::unique_ptr<Memtable> FileWalStrategy::recover(
         if (cursor + keyLength > end) {
             continue;
         }
-        const std::string key(cursor, keyLength);
-        cursor += keyLength;
+            const ByteVector key(reinterpret_cast<const std::byte*>(cursor),
+                                  reinterpret_cast<const std::byte*>(cursor) + keyLength);
+            cursor += keyLength;
 
         if (opcode == WalOpcode::PUT) {
             if (cursor + kLengthBytes > end) {
@@ -109,12 +111,12 @@ std::unique_ptr<Memtable> FileWalStrategy::recover(
             if (cursor + valueLength > end) {
                 continue;
             }
-            const std::string value(cursor, valueLength);
+            const ByteVector value(reinterpret_cast<const std::byte*>(cursor),
+                                   reinterpret_cast<const std::byte*>(cursor) + valueLength);
 
-            recovered->put(key, value);
+            recovered->put(Bytes(key), Bytes(value));
         } else if (opcode == WalOpcode::DELETE) {
-            // Replay as a tombstone so the key appears deleted.
-            recovered->put(key, "");
+            recovered->put(Bytes(key), Bytes{});
         }
     }
 

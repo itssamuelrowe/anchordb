@@ -1,8 +1,10 @@
 #pragma once
 
 #include "bloom_filter/bloom_filter.strategy.h"
+#include "bytes.h"
 
 #include <cstddef>
+#include <string>
 #include <vector>
 
 namespace anchordb {
@@ -21,8 +23,9 @@ namespace anchordb {
  *   m = -n * ln(p) / (ln 2)^2   (bits)
  *   k =  m / n * ln 2           (hash functions)
  *
- * The convenience constructor `BloomFilter(n, p)` performs this calculation
- * automatically. Elements cannot be removed; rebuild the filter on restart.
+ * The convenience constructor `StandardBloomFilter(n, p)` performs this
+ * calculation automatically. Elements cannot be removed; rebuild the filter
+ * on restart.
  */
 class StandardBloomFilter : public BloomFilterStrategy {
 public:
@@ -38,8 +41,8 @@ public:
      */
     StandardBloomFilter(std::size_t numberOfBits, std::size_t numberOfHashFunctions);
 
-    void add(std::string_view key) override;
-    bool mightContain(std::string_view key) const override;
+    void add(Bytes key) override;
+    bool mightContain(Bytes key) const override;
     void clear() override;
 
     /** Returns the number of bits in the internal bit array. */
@@ -55,16 +58,13 @@ public:
     std::string hexDump() const;
 
 private:
-    /**
-     * Produces the `index`-th hash value for `key` using the double-hashing
-     * scheme `h(index, key) = primaryHash(key) + index * secondaryHash(key)`.
-     * This simulates `k` independent hash functions from two, avoiding the
-     * cost of computing `k` separate hashes while preserving good bit distribution.
-     */
-    std::size_t hash(std::string_view key, std::size_t index) const;
+    std::size_t hash(Bytes key, std::size_t index) const;
 
     std::vector<bool> bits;
     std::size_t numberOfHashFunctions;
 };
+
+/** Convenience alias used throughout the codebase. */
+using BloomFilter = StandardBloomFilter;
 
 }  // namespace anchordb

@@ -4,44 +4,41 @@ namespace anchordb {
 
 TrieMemtableStrategy::TrieMemtableStrategy() : root(std::make_unique<Node>()) {}
 
-void TrieMemtableStrategy::put(std::string_view key, std::string_view value) {
+void TrieMemtableStrategy::put(Bytes key, Bytes value) {
     Node* current = root.get();
-    for (unsigned char character : key) {
-        if (!current->children[character]) {
-            current->children[character] = std::make_unique<Node>();
-        }
-        current = current->children[character].get();
+    for (std::byte b : key) {
+        const auto index = static_cast<unsigned>(b);
+        if (!current->children[index])
+            current->children[index] = std::make_unique<Node>();
+        current = current->children[index].get();
     }
 
     if (current->value) {
-        // Overwrite: subtract the old value's byte contribution before updating.
         bytes -= current->value->size();
     } else {
         bytes += key.size();
-        current->key = std::string(key);
+        current->key = ByteVector(key.begin(), key.end());
     }
-    current->value = std::string(value);
+    current->value = ByteVector(value.begin(), value.end());
     bytes += value.size();
 }
 
-std::optional<std::string> TrieMemtableStrategy::get(std::string_view key) const {
+std::optional<ByteVector> TrieMemtableStrategy::get(Bytes key) const {
     const Node* current = root.get();
-    for (unsigned char character : key) {
-        if (!current->children[character]) {
-            return std::nullopt;
-        }
-        current = current->children[character].get();
+    for (std::byte b : key) {
+        const auto index = static_cast<unsigned>(b);
+        if (!current->children[index]) return std::nullopt;
+        current = current->children[index].get();
     }
     return current->value;
 }
 
-void TrieMemtableStrategy::remove(std::string_view key) {
+void TrieMemtableStrategy::remove(Bytes key) {
     Node* current = root.get();
-    for (unsigned char character : key) {
-        if (!current->children[character]) {
-            return;
-        }
-        current = current->children[character].get();
+    for (std::byte b : key) {
+        const auto index = static_cast<unsigned>(b);
+        if (!current->children[index]) return;
+        current = current->children[index].get();
     }
     if (current->value) {
         bytes -= key.size() + current->value->size();
@@ -54,30 +51,26 @@ std::size_t TrieMemtableStrategy::sizeBytes() const {
 }
 
 void TrieMemtableStrategy::collect(const Node* node,
-                           std::vector<std::pair<std::string, std::string>>& output) const {
-    if (node->value) {
-        output.emplace_back(node->key, *node->value);
-    }
-    for (const auto& child : node->children) {
-        if (child) {
-            collect(child.get(), output);
-        }
-    }
+                                   std::vector<std::pair<ByteVector, ByteVector>>& out) const {
+    if (node->value)
+        out.emplace_back(node->key, *node->value);
+    for (const auto& child : node->children)
+        if (child) collect(child.get(), out);
 }
 
 std::unique_ptr<MemtableStrategy::Iterator> TrieMemtableStrategy::makeIterator() const {
     struct TrieIterator : Iterator {
-        explicit TrieIterator(std::vector<std::pair<std::string, std::string>> collectedEntries)
-            : entries(std::move(collectedEntries)), index(0) {}
+        explicit TrieIterator(std::vector<std::pair<ByteVector, ByteVector>> entries)
+            : entries(std::move(entries)), index(0) {}
         bool valid() const override { return index < entries.size(); }
         void next() override { ++index; }
-        std::string_view key() const override { return entries[index].first; }
-        std::string_view value() const override { return entries[index].second; }
-        std::vector<std::pair<std::string, std::string>> entries;
+        Bytes key() const override { return Bytes(entries[index].first); }
+        Bytes value() const override { return Bytes(entries[index].second); }
+        std::vector<std::pair<ByteVector, ByteVector>> entries;
         std::size_t index;
     };
 
-    std::vector<std::pair<std::string, std::string>> entries;
+    std::vector<std::pair<ByteVector, ByteVector>> entries;
     collect(root.get(), entries);
     return std::make_unique<TrieIterator>(std::move(entries));
 }

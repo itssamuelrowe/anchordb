@@ -1,10 +1,10 @@
 #pragma once
 
+#include "bytes.h"
 #include "memtable/memtable.h"
 
 #include <functional>
 #include <memory>
-#include <string_view>
 
 /**
  * Interface for write-ahead log (WAL) backends.  Every mutation — write,
@@ -25,10 +25,10 @@ struct WalStrategy {
     virtual ~WalStrategy() = default;
 
     /** Appends a PUT record for `key`/`value` to the log. */
-    virtual bool logPut(std::string_view key, std::string_view value) = 0;
+    virtual bool logPut(Bytes key, Bytes value) = 0;
 
     /** Appends a DEL record for `key` to the log. */
-    virtual bool logDelete(std::string_view key) = 0;
+    virtual bool logDelete(Bytes key) = 0;
 
     /**
      * Replays the WAL into a fresh memtable and returns it.  The factory is

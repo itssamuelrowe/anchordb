@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bloom_filter/bloom_filter.strategy.h"
+#include "bytes.h"
 #include "sst/sst_compression.strategy.h"
 #include "sst/sst_segment_write.strategy.h"
 
@@ -8,7 +9,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -102,14 +102,14 @@ struct SstFooter {
 
 // One entry in the metaindex block.
 struct SstMetaindexEntry {
-    std::string   key;
+    ByteVector    key;
     std::uint64_t offset{0};
     std::uint64_t size{0};
 };
 
 // One entry in the index block — one per data block.
 struct SstIndexEntry {
-    std::string   lastKey;
+    ByteVector    lastKey;
     std::uint64_t blockOffset{0};
     std::uint64_t blockSize{0};
 };
@@ -137,26 +137,26 @@ public:
      * one call.  Entries must be supplied in sorted key order.
      * Returns true on success.
      */
-    bool write(const std::vector<std::pair<std::string, std::string>>& entries);
+    bool write(const std::vector<std::pair<ByteVector, ByteVector>>& entries);
 
     /**
      * Looks up key using the in-memory index for O(log n) block location,
      * then reads only the relevant data block.
      * Returns nullopt if absent or deleted (tombstone).
      */
-    std::optional<std::string> lookup(const std::string& key) const;
+    std::optional<ByteVector> lookup(Bytes key) const;
 
     /**
      * Reads all records from the segment in sorted order.
      * Used by the merger and range queries.
      */
-    std::vector<std::pair<std::string, std::string>> readAll() const;
+    std::vector<std::pair<ByteVector, ByteVector>> readAll() const;
 
     /**
      * Returns true if any key with the given prefix might exist in this
      * segment. Uses the in-memory prefix filter for a fast bit-array check.
      */
-    bool prefixMightExist(const std::string& prefix) const;
+    bool prefixMightExist(Bytes prefix) const;
 
     const std::string& path() const { return filePath; }
     std::size_t sequenceNumber() const { return segmentSequenceNumber; }
@@ -172,7 +172,7 @@ private:
     // Writes one data block worth of entries to buffer, appends a restart
     // table, and pushes an SstIndexEntry into indexCache.
     void writeDataBlock(std::vector<char>& buffer,
-                        const std::vector<std::pair<std::string, std::string>>& entries,
+                        const std::vector<std::pair<ByteVector, ByteVector>>& entries,
                         std::size_t startIndex, std::size_t endIndex,
                         std::uint64_t blockStartOffset);
 
@@ -182,13 +182,12 @@ private:
     // Reads the index block from an open file using the footer's index offset.
     static std::vector<SstIndexEntry> readIndexBlock(std::FILE* file, const SstFooter& footer);
 
-    // Reads a single data block from file at the given offset into a buffer,
-    // then parses records. When searchKey is non-empty, binary-searches the
-    // restart table and returns at most one matching record. When searchKey is
-    // empty, returns all records (used by readAll).
-    static std::vector<std::pair<std::string, std::string>> readDataBlock(
+    // Reads a single data block. When searchKey is non-empty, binary-searches
+    // the restart table and returns at most one matching record. When searchKey
+    // is empty, returns all records (used by readAll).
+    static std::vector<std::pair<ByteVector, ByteVector>> readDataBlock(
         std::FILE* file, std::uint64_t blockOffset, std::uint64_t blockSize,
-        const std::string& searchKey);
+        Bytes searchKey);
 
     std::string filePath;
     std::shared_ptr<BloomFilterStrategy> bloom;

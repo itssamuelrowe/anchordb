@@ -1,0 +1,324 @@
+openapi: 3.1.0
+info:
+  title: AnchorDB Document Store API
+  version: 1.0.0
+  description: |
+    A MongoDB-compatible query layer on top of the AnchorDB LSM-tree storage engine.
+    Documents are JSON objects. The `_id` field is the engine key.
+
+servers:
+  - url: http://localhost:7700
+    description: Local development server
+
+tags:
+  - name: documents
+    description: Document CRUD and query operations
+  - name: maintenance
+    description: Engine maintenance operations
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      operationId: getHealth
+      tags: [maintenance]
+      responses:
+        "200":
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /documents:
+    post:
+      summary: Insert or replace a document
+      operationId: insertOrReplace
+      tags: [documents]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Document"
+            example:
+              _id: "user:001"
+              name: "Alice"
+              age: 30
+      responses:
+        "201":
+          description: Document written
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  _id:
+                    type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+    delete:
+      summary: Delete many documents matching a filter
+      operationId: deleteMany
+      tags: [documents]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filter:
+                  $ref: "#/components/schemas/Filter"
+            example:
+              filter:
+                age:
+                  $lt: 18
+      responses:
+        "200":
+          description: Deletion result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  deletedCount:
+                    type: integer
+
+  /documents/query:
+    post:
+      summary: Query documents with an optional aggregation pipeline
+      operationId: queryDocuments
+      tags: [documents]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filter:
+                  $ref: "#/components/schemas/Filter"
+                pipeline:
+                  $ref: "#/components/schemas/Pipeline"
+            examples:
+              simple_filter:
+                summary: Find by field value
+                value:
+                  filter:
+                    age:
+                      $gte: 18
+              range_on_id:
+                summary: Range scan on _id
+                value:
+                  filter:
+                    _id:
+                      $gte: "user:001"
+                      $lte: "user:099"
+              with_pipeline:
+                summary: Group and sort
+                value:
+                  filter: {}
+                  pipeline:
+                    - $group:
+                        by: dept
+                        accumulator: sum
+                        field: salary
+                    - $sort:
+                        field: sum
+                        ascending: false
+      responses:
+        "200":
+          description: Matching documents (or pipeline result)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /documents/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Document `_id`
+
+    get:
+      summary: Get a document by _id
+      operationId: getDocument
+      tags: [documents]
+      responses:
+        "200":
+          description: The document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    patch:
+      summary: Update a document with field-level operators
+      operationId: updateDocument
+      tags: [documents]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSpec"
+            examples:
+              set_fields:
+                summary: Set fields
+                value:
+                  $set:
+                    status: active
+                    score: 99
+              inc_field:
+                summary: Increment a numeric field
+                value:
+                  $inc:
+                    score: 10
+              combined:
+                summary: Multiple operators
+                value:
+                  $set:
+                    status: active
+                  $inc:
+                    loginCount: 1
+                  $currentDate:
+                    lastLogin: true
+      responses:
+        "200":
+          description: Updated document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+    delete:
+      summary: Delete a document by _id
+      operationId: deleteDocument
+      tags: [documents]
+      responses:
+        "200":
+          description: Deletion result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  _id:
+                    type: string
+
+  /compact:
+    post:
+      summary: Compact all SST segments into one
+      operationId: compact
+      tags: [maintenance]
+      responses:
+        "200":
+          description: Compaction complete
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+
+components:
+  schemas:
+    Document:
+      type: object
+      required: [_id]
+      properties:
+        _id:
+          type: string
+          description: Primary key — lexicographic ordering applies
+      additionalProperties: true
+
+    Filter:
+      type: object
+      description: |
+        MongoDB-style filter. Supports:
+        - Implicit `$eq`: `{"field": value}`
+        - Comparison: `$eq` `$ne` `$lt` `$lte` `$gt` `$gte`
+        - Membership: `$in` `$nin`
+        - Element: `$exists` `$type`
+        - Logical: `$and` `$or` `$nor` `$not`
+      additionalProperties: true
+      example:
+        age:
+          $gte: 18
+        status: active
+
+    UpdateSpec:
+      type: object
+      description: |
+        One or more update operators applied in order:
+        `$set` `$unset` `$setOnInsert` `$rename` `$inc` `$mul` `$min` `$max` `$currentDate`
+      additionalProperties: true
+
+    Pipeline:
+      type: array
+      description: Aggregation pipeline stages applied after the initial scan
+      items:
+        type: object
+        additionalProperties: true
+      example:
+        - $sort:
+            field: score
+            ascending: false
+        - $limit: 10
+
+  responses:
+    BadRequest:
+      description: Malformed request body or unknown operator
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+    NotFound:
+      description: Document not found
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              id:
+                type: string
+    ServerError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string

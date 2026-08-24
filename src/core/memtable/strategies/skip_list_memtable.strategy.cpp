@@ -3,7 +3,7 @@
 namespace anchordb {
 
 SkipListMemtableStrategy::SkipListMemtableStrategy()
-    : head(std::make_unique<Node>("", "")),
+    : head(std::make_unique<Node>(ByteVector{}, ByteVector{})),
       level(1),
       bytes(0),
       randomEngine(std::random_device{}()) {}
@@ -11,31 +11,27 @@ SkipListMemtableStrategy::SkipListMemtableStrategy()
 int SkipListMemtableStrategy::randomLevel() {
     std::uniform_real_distribution<double> distribution(0.0, 1.0);
     int newLevel = 1;
-    while (distribution(randomEngine) < kProbability && newLevel < kMaxLevel) {
+    while (distribution(randomEngine) < kProbability && newLevel < kMaxLevel)
         ++newLevel;
-    }
     return newLevel;
 }
 
-void SkipListMemtableStrategy::put(std::string_view key, std::string_view value) {
-    // `update[level]` is the rightmost node at that level whose key is less
-    // than `key`. It will become the predecessor of the new node at each level.
+void SkipListMemtableStrategy::put(Bytes key, Bytes value) {
     std::array<Node*, kMaxLevel> update{};
     update.fill(head.get());
 
     Node* current = head.get();
     for (int currentLevel = level - 1; currentLevel >= 0; --currentLevel) {
-        while (current->forward[currentLevel] && current->forward[currentLevel]->key < key) {
+        while (current->forward[currentLevel] &&
+               current->forward[currentLevel]->key < ByteVector(key.begin(), key.end()))
             current = current->forward[currentLevel];
-        }
         update[currentLevel] = current;
     }
 
     Node* next = update[0]->forward[0];
-    if (next && next->key == key) {
-        // The key already exists; update its value in-place.
+    if (next && next->key == ByteVector(key.begin(), key.end())) {
         bytes -= next->value.size();
-        next->value   = std::string(value);
+        next->value   = ByteVector(value.begin(), value.end());
         next->deleted = false;
         bytes += next->value.size();
         return;
@@ -43,13 +39,13 @@ void SkipListMemtableStrategy::put(std::string_view key, std::string_view value)
 
     const int newLevel = randomLevel();
     if (newLevel > level) {
-        for (int currentLevel = level; currentLevel < newLevel; ++currentLevel) {
+        for (int currentLevel = level; currentLevel < newLevel; ++currentLevel)
             update[currentLevel] = head.get();
-        }
         level = newLevel;
     }
 
-    auto* newNode = new Node(std::string(key), std::string(value));
+    auto* newNode = new Node(ByteVector(key.begin(), key.end()),
+                             ByteVector(value.begin(), value.end()));
     for (int currentLevel = 0; currentLevel < newLevel; ++currentLevel) {
         newNode->forward[currentLevel]              = update[currentLevel]->forward[currentLevel];
         update[currentLevel]->forward[currentLevel] = newNode;
@@ -57,30 +53,28 @@ void SkipListMemtableStrategy::put(std::string_view key, std::string_view value)
     bytes += key.size() + value.size();
 }
 
-std::optional<std::string> SkipListMemtableStrategy::get(std::string_view key) const {
+std::optional<ByteVector> SkipListMemtableStrategy::get(Bytes key) const {
+    const ByteVector keyVec(key.begin(), key.end());
     const Node* current = head.get();
-    for (int currentLevel = level - 1; currentLevel >= 0; --currentLevel) {
-        while (current->forward[currentLevel] && current->forward[currentLevel]->key < key) {
+    for (int currentLevel = level - 1; currentLevel >= 0; --currentLevel)
+        while (current->forward[currentLevel] && current->forward[currentLevel]->key < keyVec)
             current = current->forward[currentLevel];
-        }
-    }
+
     const Node* target = current->forward[0];
-    if (target && target->key == key && !target->deleted) {
+    if (target && target->key == keyVec && !target->deleted)
         return target->value;
-    }
     return std::nullopt;
 }
 
-void SkipListMemtableStrategy::remove(std::string_view key) {
-    // Lazy deletion: mark the node as deleted rather than relinking pointers.
+void SkipListMemtableStrategy::remove(Bytes key) {
+    const ByteVector keyVec(key.begin(), key.end());
     Node* current = head.get();
-    for (int currentLevel = level - 1; currentLevel >= 0; --currentLevel) {
-        while (current->forward[currentLevel] && current->forward[currentLevel]->key < key) {
+    for (int currentLevel = level - 1; currentLevel >= 0; --currentLevel)
+        while (current->forward[currentLevel] && current->forward[currentLevel]->key < keyVec)
             current = current->forward[currentLevel];
-        }
-    }
+
     Node* target = current->forward[0];
-    if (target && target->key == key && !target->deleted) {
+    if (target && target->key == keyVec && !target->deleted) {
         target->deleted = true;
         bytes -= target->key.size() + target->value.size();
     }
@@ -93,19 +87,17 @@ std::size_t SkipListMemtableStrategy::sizeBytes() const {
 std::unique_ptr<MemtableStrategy::Iterator> SkipListMemtableStrategy::makeIterator() const {
     struct SkipListIterator : Iterator {
         explicit SkipListIterator(const Node* startNode) : current(startNode) {
-            while (current && current->deleted) {
+            while (current && current->deleted)
                 current = current->forward[0];
-            }
         }
         bool valid() const override { return current != nullptr; }
         void next() override {
             current = current->forward[0];
-            while (current && current->deleted) {
+            while (current && current->deleted)
                 current = current->forward[0];
-            }
         }
-        std::string_view key() const override { return current->key; }
-        std::string_view value() const override { return current->value; }
+        Bytes key() const override { return Bytes(current->key); }
+        Bytes value() const override { return Bytes(current->value); }
         const Node* current;
     };
 

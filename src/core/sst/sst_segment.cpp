@@ -1,6 +1,6 @@
 #include "sst/sst_segment.h"
 
-#include "bloom_filter/bloom_filter.h"
+#include "bloom_filter/standard_bloom_filter.h"
 #include "sst/strategies/file_segment_write.strategy.h"
 #include "sst/strategies/no_compression.strategy.h"
 
@@ -33,9 +33,11 @@ static void bufferUint64(std::vector<char>& buffer, std::uint64_t value) {
                   reinterpret_cast<const char*>(&value) + 8);
 }
 
-static void bufferLengthPrefixedString(std::vector<char>& buffer, const std::string& value) {
+static void bufferLengthPrefixedBytes(std::vector<char>& buffer, Bytes value) {
     bufferUint32(buffer, static_cast<std::uint32_t>(value.size()));
-    buffer.insert(buffer.end(), value.begin(), value.end());
+    buffer.insert(buffer.end(),
+                  reinterpret_cast<const char*>(value.data()),
+                  reinterpret_cast<const char*>(value.data()) + value.size());
 }
 
 static std::uint64_t bufferCurrentOffset(const std::vector<char>& buffer) {
@@ -58,11 +60,12 @@ static bool readUint64(std::FILE* file, std::uint64_t& output) {
     return std::fread(&output, 8, 1, file) == 1;
 }
 
-static bool readLengthPrefixedString(std::FILE* file, std::string& output) {
+static bool readLengthPrefixedBytes(std::FILE* file, ByteVector& output) {
     std::uint32_t length = 0;
     if (!readUint32(file, length)) return false;
     output.resize(length);
-    return length == 0 || std::fread(output.data(), 1, length, file) == length;
+    return length == 0 ||
+           std::fread(reinterpret_cast<char*>(output.data()), 1, length, file) == length;
 }
 
 static std::uint64_t currentFileOffset(std::FILE* file) {
@@ -73,22 +76,25 @@ static std::uint64_t currentFileOffset(std::FILE* file) {
 // Prefix filter helpers
 // ---------------------------------------------------------------------------
 
-static std::size_t computePrefixHash(std::string_view key, std::size_t index,
-                                     std::size_t bitCount) {
-    const std::size_t primaryHash   = std::hash<std::string_view>{}(key);
-    const std::size_t secondaryHash = primaryHash ^ (primaryHash >> 17) *
-                                      std::size_t{0x9e3779b97f4a7c15ULL};
+static std::size_t computePrefixHash(Bytes key, std::size_t index, std::size_t bitCount) {
+    // FNV-1a primary hash over the key bytes.
+    std::size_t primaryHash = std::size_t{14695981039346656037ULL};
+    for (std::byte b : key) {
+        primaryHash ^= static_cast<std::size_t>(b);
+        primaryHash *= std::size_t{1099511628211ULL};
+    }
+    const std::size_t secondaryHash =
+        primaryHash ^ (primaryHash >> 17) * std::size_t{0x9e3779b97f4a7c15ULL};
     return (primaryHash + index * secondaryHash) % bitCount;
 }
 
-static void addToPrefixFilter(std::vector<bool>& bits, std::uint32_t hashCount,
-                               std::string_view key) {
+static void addToPrefixFilter(std::vector<bool>& bits, std::uint32_t hashCount, Bytes key) {
     for (std::uint32_t index = 0; index < hashCount; ++index)
         bits[computePrefixHash(key, index, bits.size())] = true;
 }
 
 static bool prefixFilterMightContain(const std::vector<bool>& bits, std::uint32_t hashCount,
-                                     std::string_view key) {
+                                     Bytes key) {
     for (std::uint32_t index = 0; index < hashCount; ++index)
         if (!bits[computePrefixHash(key, index, bits.size())]) return false;
     return true;
@@ -119,7 +125,7 @@ SstSegment::SstSegment(std::string path,
 
 void SstSegment::writeDataBlock(
     std::vector<char>& buffer,
-    const std::vector<std::pair<std::string, std::string>>& entries,
+    const std::vector<std::pair<ByteVector, ByteVector>>& entries,
     std::size_t startIndex, std::size_t endIndex,
     std::uint64_t blockStartOffset) {
 
@@ -129,8 +135,8 @@ void SstSegment::writeDataBlock(
         if ((index - startIndex) % RESTART_INTERVAL == 0)
             restartOffsets.push_back(bufferCurrentOffset(buffer) - blockStartOffset);
 
-        bufferLengthPrefixedString(buffer, entries[index].first);
-        bufferLengthPrefixedString(buffer, entries[index].second);
+        bufferLengthPrefixedBytes(buffer, Bytes(entries[index].first));
+        bufferLengthPrefixedBytes(buffer, Bytes(entries[index].second));
     }
 
     for (std::uint64_t restartOffset : restartOffsets)
@@ -142,7 +148,7 @@ void SstSegment::writeDataBlock(
     indexCache.push_back({entries[endIndex - 1].first, blockStartOffset, blockSize});
 }
 
-bool SstSegment::write(const std::vector<std::pair<std::string, std::string>>& entries) {
+bool SstSegment::write(const std::vector<std::pair<ByteVector, ByteVector>>& entries) {
     bloom->clear();
     indexCache.clear();
     prefixFilterBits.clear();
@@ -166,9 +172,9 @@ bool SstSegment::write(const std::vector<std::pair<std::string, std::string>>& e
     // -----------------------------------------------------------------------
     // 2. Bloom filter block  [4B hashCount][4B bitCount][raw bit array]
     // -----------------------------------------------------------------------
-    for (const auto& [key, value] : entries) bloom->add(key);
+    for (const auto& [key, value] : entries) bloom->add(Bytes(key));
 
-    auto* concreteBloom = dynamic_cast<BloomFilter*>(bloom.get());
+    auto* concreteBloom = dynamic_cast<StandardBloomFilter*>(bloom.get());
 
     const std::uint64_t bloomBlockOffset = bufferCurrentOffset(buffer);
     const std::uint32_t bloomHashCount   = concreteBloom
@@ -215,7 +221,7 @@ bool SstSegment::write(const std::vector<std::pair<std::string, std::string>>& e
     for (const auto& [key, value] : entries) {
         if (key.size() >= PREFIX_FILTER_LEN)
             addToPrefixFilter(prefixFilterBits, prefixHashCount,
-                              std::string_view(key).substr(0, PREFIX_FILTER_LEN));
+                              Bytes(key).subspan(0, PREFIX_FILTER_LEN));
     }
 
     const std::uint64_t prefixBlockOffset = bufferCurrentOffset(buffer);
@@ -241,28 +247,31 @@ bool SstSegment::write(const std::vector<std::pair<std::string, std::string>>& e
     // -----------------------------------------------------------------------
     const std::uint64_t dictBlockOffset = bufferCurrentOffset(buffer);
     bufferUint8(buffer, static_cast<std::uint8_t>(compression->codec()));
-    bufferUint32(buffer, 0);  // dictionaryLength — 0 until a dictionary-based codec is added
+    bufferUint32(buffer, 0);
     const std::uint64_t dictBlockSize = bufferCurrentOffset(buffer) - dictBlockOffset;
 
     // -----------------------------------------------------------------------
     // 5. Stats block  [4B minKeyLength][minKey][4B maxKeyLength][maxKey]
     // -----------------------------------------------------------------------
     const std::uint64_t statsBlockOffset = bufferCurrentOffset(buffer);
-    const std::string   minKey           = entries.empty() ? std::string{} : entries.front().first;
-    const std::string   maxKey           = entries.empty() ? std::string{} : entries.back().first;
-    bufferLengthPrefixedString(buffer, minKey);
-    bufferLengthPrefixedString(buffer, maxKey);
+    const ByteVector emptyKey{};
+    const Bytes minKey = entries.empty() ? Bytes(emptyKey) : Bytes(entries.front().first);
+    const Bytes maxKey = entries.empty() ? Bytes(emptyKey) : Bytes(entries.back().first);
+    bufferLengthPrefixedBytes(buffer, minKey);
+    bufferLengthPrefixedBytes(buffer, maxKey);
     const std::uint64_t statsBlockSize = bufferCurrentOffset(buffer) - statsBlockOffset;
 
     // -----------------------------------------------------------------------
-    // 6. Metaindex block  [4B keyLength][key][8B sectionOffset][8B sectionSize]
+    // 6. Metaindex block
     // -----------------------------------------------------------------------
     const std::uint64_t metaindexBlockOffset = bufferCurrentOffset(buffer);
 
     auto bufferMetaindexEntry = [&](const char* sectionName,
                                     std::uint64_t sectionOffset,
                                     std::uint64_t sectionSize) {
-        bufferLengthPrefixedString(buffer, sectionName);
+        // Section names are ASCII string literals — safe to cast.
+        const auto* nameBytes = reinterpret_cast<const std::byte*>(sectionName);
+        bufferLengthPrefixedBytes(buffer, Bytes(nameBytes, std::strlen(sectionName)));
         bufferUint64(buffer, sectionOffset);
         bufferUint64(buffer, sectionSize);
     };
@@ -275,18 +284,18 @@ bool SstSegment::write(const std::vector<std::pair<std::string, std::string>>& e
     const std::uint64_t metaindexBlockSize = bufferCurrentOffset(buffer) - metaindexBlockOffset;
 
     // -----------------------------------------------------------------------
-    // 7. Index block  [4B lastKeyLength][lastKey][8B blockOffset][8B blockSize]
+    // 7. Index block
     // -----------------------------------------------------------------------
     const std::uint64_t indexBlockOffset = bufferCurrentOffset(buffer);
     for (const SstIndexEntry& entry : indexCache) {
-        bufferLengthPrefixedString(buffer, entry.lastKey);
+        bufferLengthPrefixedBytes(buffer, Bytes(entry.lastKey));
         bufferUint64(buffer, entry.blockOffset);
         bufferUint64(buffer, entry.blockSize);
     }
     const std::uint64_t indexBlockSize = bufferCurrentOffset(buffer) - indexBlockOffset;
 
     // -----------------------------------------------------------------------
-    // 8. Footer (fixed 58 bytes)
+    // 8. Footer
     // -----------------------------------------------------------------------
     std::uint64_t tombstoneCount = 0;
     for (const auto& [key, value] : entries)
@@ -349,27 +358,25 @@ bool SstSegment::readFooter(std::FILE* file, SstFooter& output) {
     return output.magic == SST_MAGIC;
 }
 
-std::vector<SstIndexEntry> SstSegment::readIndexBlock(std::FILE* file,
-                                                       const SstFooter& footer) {
+std::vector<SstIndexEntry> SstSegment::readIndexBlock(std::FILE* file, const SstFooter& footer) {
     std::vector<SstIndexEntry> entries;
     if (std::fseek(file, static_cast<long>(footer.indexOffset), SEEK_SET) != 0) return entries;
 
     const std::uint64_t blockEnd = footer.indexOffset + footer.indexSize;
     while (currentFileOffset(file) < blockEnd) {
         SstIndexEntry entry;
-        if (!readLengthPrefixedString(file, entry.lastKey)) break;
-        if (!readUint64(file, entry.blockOffset))           break;
-        if (!readUint64(file, entry.blockSize))             break;
+        if (!readLengthPrefixedBytes(file, entry.lastKey)) break;
+        if (!readUint64(file, entry.blockOffset))          break;
+        if (!readUint64(file, entry.blockSize))            break;
         entries.push_back(std::move(entry));
     }
     return entries;
 }
 
-std::vector<std::pair<std::string, std::string>> SstSegment::readDataBlock(
-    std::FILE* file, std::uint64_t blockOffset, std::uint64_t blockSize,
-    const std::string& searchKey) {
+std::vector<std::pair<ByteVector, ByteVector>> SstSegment::readDataBlock(
+    std::FILE* file, std::uint64_t blockOffset, std::uint64_t blockSize, Bytes searchKey) {
 
-    std::vector<std::pair<std::string, std::string>> results;
+    std::vector<std::pair<ByteVector, ByteVector>> results;
 
     if (std::fseek(file, static_cast<long>(blockOffset), SEEK_SET) != 0) return results;
 
@@ -386,66 +393,68 @@ std::vector<std::pair<std::string, std::string>> SstSegment::readDataBlock(
     const std::size_t recordDataEnd = blockSize - restartTableSize;
 
     std::vector<std::uint64_t> restartOffsets(restartCount);
-    for (std::uint32_t restartIndex = 0; restartIndex < restartCount; ++restartIndex)
-        std::memcpy(&restartOffsets[restartIndex],
-                    buffer.data() + recordDataEnd + restartIndex * 8, 8);
+    for (std::uint32_t i = 0; i < restartCount; ++i)
+        std::memcpy(&restartOffsets[i], buffer.data() + recordDataEnd + i * 8, 8);
+
+    auto readRecord = [&](std::size_t& position)
+        -> std::optional<std::pair<ByteVector, ByteVector>> {
+        if (position + 4 > recordDataEnd) return std::nullopt;
+        std::uint32_t keyLength = 0;
+        std::memcpy(&keyLength, buffer.data() + position, 4); position += 4;
+        if (position + keyLength > recordDataEnd) return std::nullopt;
+        ByteVector key(reinterpret_cast<const std::byte*>(buffer.data() + position),
+                       reinterpret_cast<const std::byte*>(buffer.data() + position) + keyLength);
+        position += keyLength;
+
+        if (position + 4 > recordDataEnd) return std::nullopt;
+        std::uint32_t valueLength = 0;
+        std::memcpy(&valueLength, buffer.data() + position, 4); position += 4;
+        if (position + valueLength > recordDataEnd) return std::nullopt;
+        ByteVector value(reinterpret_cast<const std::byte*>(buffer.data() + position),
+                         reinterpret_cast<const std::byte*>(buffer.data() + position) + valueLength);
+        position += valueLength;
+        return std::make_pair(std::move(key), std::move(value));
+    };
 
     if (searchKey.empty()) {
         std::size_t position = 0;
         while (position < recordDataEnd) {
-            if (position + 4 > recordDataEnd) break;
-            std::uint32_t keyLength = 0;
-            std::memcpy(&keyLength, buffer.data() + position, 4); position += 4;
-            if (position + keyLength > recordDataEnd) break;
-            std::string key(buffer.data() + position, keyLength); position += keyLength;
-
-            if (position + 4 > recordDataEnd) break;
-            std::uint32_t valueLength = 0;
-            std::memcpy(&valueLength, buffer.data() + position, 4); position += 4;
-            if (position + valueLength > recordDataEnd) break;
-            std::string value(buffer.data() + position, valueLength); position += valueLength;
-
-            results.emplace_back(std::move(key), std::move(value));
+            auto record = readRecord(position);
+            if (!record) break;
+            results.push_back(std::move(*record));
         }
         return results;
     }
 
-    auto keyAtRestartIndex = [&](std::uint32_t restartIndex) -> std::string {
+    auto keyAtRestartIndex = [&](std::uint32_t restartIndex) -> ByteVector {
         std::size_t position = static_cast<std::size_t>(restartOffsets[restartIndex]);
         if (position + 4 > recordDataEnd) return {};
         std::uint32_t keyLength = 0;
         std::memcpy(&keyLength, buffer.data() + position, 4);
         position += 4;
         if (position + keyLength > recordDataEnd) return {};
-        return std::string(buffer.data() + position, keyLength);
+        return ByteVector(reinterpret_cast<const std::byte*>(buffer.data() + position),
+                          reinterpret_cast<const std::byte*>(buffer.data() + position) + keyLength);
     };
+
+    const ByteVector searchKeyVec(searchKey.begin(), searchKey.end());
 
     std::uint32_t low = 0, high = restartCount;
     while (low + 1 < high) {
         const std::uint32_t mid = low + (high - low) / 2;
-        if (keyAtRestartIndex(mid) <= searchKey) low = mid;
+        if (keyAtRestartIndex(mid) <= searchKeyVec) low = mid;
         else high = mid;
     }
 
     std::size_t position = static_cast<std::size_t>(restartOffsets[low]);
     while (position < recordDataEnd) {
-        if (position + 4 > recordDataEnd) break;
-        std::uint32_t keyLength = 0;
-        std::memcpy(&keyLength, buffer.data() + position, 4); position += 4;
-        if (position + keyLength > recordDataEnd) break;
-        std::string key(buffer.data() + position, keyLength); position += keyLength;
-
-        if (position + 4 > recordDataEnd) break;
-        std::uint32_t valueLength = 0;
-        std::memcpy(&valueLength, buffer.data() + position, 4); position += 4;
-        if (position + valueLength > recordDataEnd) break;
-        std::string value(buffer.data() + position, valueLength); position += valueLength;
-
-        if (key == searchKey) {
-            results.emplace_back(std::move(key), std::move(value));
+        auto record = readRecord(position);
+        if (!record) break;
+        if (record->first == searchKeyVec) {
+            results.push_back(std::move(*record));
             return results;
         }
-        if (key > searchKey) break;
+        if (record->first > searchKeyVec) break;
     }
     return results;
 }
@@ -487,14 +496,21 @@ bool SstSegment::loadPrefixFilter() const {
     std::uint64_t       prefixBlockSize = 0;
     bool                found           = false;
 
+    // "prefix" as bytes for comparison
+    static const ByteVector kPrefixKey = [] {
+        const char* s = "prefix";
+        return ByteVector(reinterpret_cast<const std::byte*>(s),
+                          reinterpret_cast<const std::byte*>(s) + std::strlen(s));
+    }();
+
     while (currentFileOffset(file) < metaindexEnd) {
-        std::string   sectionName;
+        ByteVector    sectionName;
         std::uint64_t sectionOffset = 0;
         std::uint64_t sectionSize   = 0;
-        if (!readLengthPrefixedString(file, sectionName) ||
+        if (!readLengthPrefixedBytes(file, sectionName) ||
             !readUint64(file, sectionOffset) ||
             !readUint64(file, sectionSize)) break;
-        if (sectionName == "prefix") {
+        if (sectionName == kPrefixKey) {
             prefixOffset    = sectionOffset;
             prefixBlockSize = sectionSize;
             found           = true;
@@ -542,12 +558,13 @@ bool SstSegment::loadPrefixFilter() const {
 // Public API
 // ---------------------------------------------------------------------------
 
-std::optional<std::string> SstSegment::lookup(const std::string& key) const {
+std::optional<ByteVector> SstSegment::lookup(Bytes key) const {
     if (!bloom->mightContain(key)) return std::nullopt;
     if (!loadIndex()) return std::nullopt;
 
-    auto iterator = std::lower_bound(indexCache.begin(), indexCache.end(), key,
-                                     [](const SstIndexEntry& entry, const std::string& target) {
+    const ByteVector keyVec(key.begin(), key.end());
+    auto iterator = std::lower_bound(indexCache.begin(), indexCache.end(), keyVec,
+                                     [](const SstIndexEntry& entry, const ByteVector& target) {
                                          return entry.lastKey < target;
                                      });
     if (iterator == indexCache.end()) return std::nullopt;
@@ -561,18 +578,18 @@ std::optional<std::string> SstSegment::lookup(const std::string& key) const {
     if (records.empty()) return std::nullopt;
     return records.front().second.empty()
         ? std::nullopt
-        : std::optional<std::string>{records.front().second};
+        : std::optional<ByteVector>{records.front().second};
 }
 
-std::vector<std::pair<std::string, std::string>> SstSegment::readAll() const {
-    std::vector<std::pair<std::string, std::string>> output;
+std::vector<std::pair<ByteVector, ByteVector>> SstSegment::readAll() const {
+    std::vector<std::pair<ByteVector, ByteVector>> output;
     if (!loadIndex()) return output;
 
     std::FILE* file = std::fopen(filePath.c_str(), "rb");
     if (!file) return output;
 
     for (const SstIndexEntry& entry : indexCache) {
-        auto records = readDataBlock(file, entry.blockOffset, entry.blockSize, {});
+        auto records = readDataBlock(file, entry.blockOffset, entry.blockSize, Bytes{});
         for (auto& record : records)
             output.push_back(std::move(record));
     }
@@ -581,11 +598,11 @@ std::vector<std::pair<std::string, std::string>> SstSegment::readAll() const {
     return output;
 }
 
-bool SstSegment::prefixMightExist(const std::string& prefix) const {
+bool SstSegment::prefixMightExist(Bytes prefix) const {
     if (!loadPrefixFilter()) return true;
     if (prefix.size() < PREFIX_FILTER_LEN) return true;
     return prefixFilterMightContain(prefixFilterBits, prefixFilterHashCount,
-                                    std::string_view(prefix).substr(0, PREFIX_FILTER_LEN));
+                                    prefix.subspan(0, PREFIX_FILTER_LEN));
 }
 
 }  // namespace anchordb

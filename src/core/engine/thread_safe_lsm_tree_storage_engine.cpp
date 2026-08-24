@@ -8,29 +8,29 @@ ThreadSafeLSMTreeStorageEngine::ThreadSafeLSMTreeStorageEngine(LsmEngineConfig c
                                                                std::shared_ptr<WalStrategy> wal)
     : engine(std::move(config), std::move(wal)) {}
 
-bool ThreadSafeLSMTreeStorageEngine::write(const std::string& id, const std::string& value) {
+bool ThreadSafeLSMTreeStorageEngine::write(Bytes id, Bytes value) {
     std::unique_lock lock(mutex);
     return engine.write(id, value);
 }
 
-std::optional<std::string> ThreadSafeLSMTreeStorageEngine::read(const std::string& id) const {
+std::optional<ByteVector> ThreadSafeLSMTreeStorageEngine::read(Bytes id) const {
     std::shared_lock lock(mutex);
     return engine.read(id);
 }
 
-bool ThreadSafeLSMTreeStorageEngine::update(const std::string& id, const std::string& value) {
+bool ThreadSafeLSMTreeStorageEngine::update(Bytes id, Bytes value) {
     std::unique_lock lock(mutex);
     return engine.update(id, value);
 }
 
-bool ThreadSafeLSMTreeStorageEngine::remove(const std::string& id) {
+bool ThreadSafeLSMTreeStorageEngine::remove(Bytes id) {
     std::unique_lock lock(mutex);
     return engine.remove(id);
 }
 
 void ThreadSafeLSMTreeStorageEngine::range(
-    const std::string& startId, const std::string& endId,
-    const std::function<void(const std::string&, const std::string&)>& visitor) const {
+    Bytes startId, Bytes endId,
+    const std::function<void(Bytes, Bytes)>& visitor) const {
     std::shared_lock lock(mutex);
     engine.range(startId, endId, visitor);
 }

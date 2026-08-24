@@ -1,4 +1,5 @@
-#include "bloom_filter/bloom_filter.h"
+#include "bloom_filter/standard_bloom_filter.h"
+#include "bytes.h"
 #include "sst/sst_segment.h"
 #include "wal/wal_opcode.h"
 
@@ -169,7 +170,11 @@ static DumpOptions parseDumpArgs(int argc, char* argv[], int startIndex) {
 // ---------------------------------------------------------------------------
 
 static void printRecordTable(
-    const std::vector<std::pair<std::string, std::string>>& records) {
+    const std::vector<std::pair<anchordb::ByteVector, anchordb::ByteVector>>& records) {
+
+    auto bvToStr = [](const anchordb::ByteVector& v) {
+        return std::string(reinterpret_cast<const char*>(v.data()), v.size());
+    };
 
     static constexpr std::size_t INDEX_HEADER_WIDTH   = 1;
     static constexpr std::size_t OP_COLUMN_WIDTH      = 3;
@@ -187,7 +192,6 @@ static void printRecordTable(
         valueColumnWidth = std::max(valueColumnWidth,
                                     value.empty() ? TOMBSTONE_LABEL.size() : value.size());
     }
-
     const std::string horizontalIndex = repeatChar('-', indexColumnWidth + 2);
     const std::string horizontalOp    = repeatChar('-', OP_COLUMN_WIDTH + 2);
     const std::string horizontalKey   = repeatChar('-', keyColumnWidth + 2);
@@ -214,8 +218,8 @@ static void printRecordTable(
         const bool isTombstone   = value.empty();
         printRow(std::to_string(recordIndex),
                  isTombstone ? "DEL" : "PUT",
-                 key,
-                 isTombstone ? std::string(TOMBSTONE_LABEL) : value);
+                 bvToStr(key),
+                 isTombstone ? std::string(TOMBSTONE_LABEL) : bvToStr(value));
     }
 
     std::cout << border << "\n";
@@ -284,7 +288,7 @@ static int runDumpWal(const DumpOptions& options) {
     std::fread(data.data(), 1, data.size(), file);
     std::fclose(file);
 
-    std::vector<std::pair<std::string, std::string>> records;
+    std::vector<std::pair<anchordb::ByteVector, anchordb::ByteVector>> records;
 
     // The WAL is written as [4B frameLength][1B opcode][4B keyLen][key][4B valueLen][value]
     // but after a truncation the file may start mid-frame. We scan for a valid
@@ -301,18 +305,21 @@ static int runDumpWal(const DumpOptions& options) {
         std::uint32_t keyLength = 0;
         std::memcpy(&keyLength, cursor, 4); cursor += 4;
         if (keyLength == 0 || cursor + keyLength > end) { ++position; continue; }
-        std::string key(cursor, keyLength); cursor += keyLength;
+        anchordb::ByteVector key(reinterpret_cast<const std::byte*>(cursor),
+                                 reinterpret_cast<const std::byte*>(cursor) + keyLength);
+        cursor += keyLength;
 
         if (opcode == static_cast<std::uint8_t>(anchordb::WalOpcode::PUT)) {
             if (cursor + 4 > end) { ++position; continue; }
             std::uint32_t valueLength = 0;
             std::memcpy(&valueLength, cursor, 4); cursor += 4;
             if (cursor + valueLength > end) { ++position; continue; }
-            records.emplace_back(std::move(key), std::string(cursor, valueLength));
-            // Advance past this record; skip the 4B LogWriter length prefix of the next frame.
+            anchordb::ByteVector value(reinterpret_cast<const std::byte*>(cursor),
+                                      reinterpret_cast<const std::byte*>(cursor) + valueLength);
+            records.emplace_back(std::move(key), std::move(value));
             position = static_cast<std::size_t>(cursor + valueLength - data.data()) + 4;
         } else {
-            records.emplace_back(std::move(key), std::string{});
+            records.emplace_back(std::move(key), anchordb::ByteVector{});
             position = static_cast<std::size_t>(cursor - data.data()) + 4;
         }
     }
